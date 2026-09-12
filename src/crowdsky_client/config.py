@@ -14,6 +14,10 @@ DEFAULT_BASE_URL = "https://crowdsky.univie.ac.at"
 API_KEY_ENV = "CROWDSKY_API_KEY"
 BASE_URL_ENV = "CROWDSKY_API_URL"
 
+# Uploads authenticate as an account (HTTP Basic), not with a read API key.
+USERNAME_ENV = "CROWDSKY_USERNAME"
+PASSWORD_ENV = "CROWDSKY_PASSWORD"
+
 # Optionally load a .env sitting in the working dir, if python-dotenv is present.
 try:  # pragma: no cover - convenience only
     from dotenv import load_dotenv

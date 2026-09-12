@@ -1,20 +1,33 @@
 # REST API endpoints
 
-The client is a thin wrapper over four HTTP endpoints under
+The client is a thin wrapper over six HTTP endpoints under
 `https://crowdsky.univie.ac.at/api/`. You rarely need to call them directly, but they are documented
 here so the contract is explicit and debuggable (e.g. with `curl`). The authoritative reference is
 CrowdSky's own `docs/api-reference.md`.
 
 ## Authentication
 
-The three data endpoints take a **Bearer** token that is *either* a personal API key *or* CrowdSky's
-shared service key — both grant read access across all pooled frames:
+Two schemes, because reading and writing are different privileges.
+
+**Bearer** — the three read endpoints take a token that is *either* a personal API key *or*
+CrowdSky's shared service key; both grant read access across all pooled frames:
 
 ```
 Authorization: Bearer csk_1a2b3c4d…
 ```
 
 A revoked, expired, or unknown key returns **HTTP 401**. `sky_coverage.php` is public (no key).
+
+**HTTP Basic** — `raw_upload.php` and `my_stacks.php` authenticate as an *account*
+(username-or-email + password, checked against the `users` table), because they write to and read
+from your own data rather than the pooled archive:
+
+```
+Authorization: Basic <base64(username:password)>
+```
+
+An API key cannot upload, and a login is not accepted on the Bearer endpoints. The client reads the
+login from `CROWDSKY_USERNAME` / `CROWDSKY_PASSWORD`.
 
 ## `GET /api/frames_by_healpix.php`
 
@@ -82,3 +95,46 @@ with cumulative exposure, observation counts, and first/last-observed timestamps
 ```bash
 curl -s "https://crowdsky.univie.ac.at/api/sky_coverage.php" | head
 ```
+
+## `POST /api/raw_upload.php`
+
+Uploads raw sub-frames for stacking. **HTTP Basic.** One endpoint, three actions selected by
+`?action=`; {meth}`~crowdsky_client.Client.upload_raw_frames` drives all three.
+
+| Action | POST fields | Wrapped by | Returns |
+|--------|-------------|------------|---------|
+| `start` | — | {meth}`~crowdsky_client.Client.start_upload_session` | `{session_token, session_id}` |
+| `file` | `session_token`, `file` (multipart) | {meth}`~crowdsky_client.Client.upload_raw_file` | `{ok, filename, chunk_key, date_obs}` |
+| `finalize` | `session_token`, `scrub_location`, `overwrite` | {meth}`~crowdsky_client.Client.finalize_upload` | `{ok, jobs, job_ids, chunks, skipped}` |
+
+`finalize` groups the session's frames by `chunk_key` + telescope and queues one stacking job per
+group. With `overwrite=0` (default) any group already in your archive is left alone and its chunk
+key listed in `skipped`; with `overwrite=1` the existing stack is deleted and re-queued.
+
+**Limits.** A file must be `.fit`/`.fits`, carry a `DATE-OBS` header, and be **≤ 50 MB**. A session
+holds at most **360 files** and **5000 MB**; beyond either, `action=file` returns **409 Conflict**
+and you must finalize and start a new session. These are `MAX_FILE_SIZE`, `MAX_UPLOAD_FILES` and
+`MAX_UPLOAD_TOTAL_MB` in CrowdSky's `config.php`, mirrored as module constants here.
+
+```{warning}
+Keep one chunk's frames inside one session. `finalize` dedups against `stacked_frames`, which is
+still empty while the worker is running, so a chunk split over two sessions gets **two** stacking
+jobs and ends up stacked twice at partial depth.
+{meth}`~crowdsky_client.Client.upload_raw_frames` prevents this by giving each chunk its own
+session.
+```
+
+Sessions left un-finalized are swept by the server's cleanup cron after 24 h.
+
+## `GET /api/my_stacks.php`
+
+Your own stacked frames. **HTTP Basic.** Wrapped by {meth}`~crowdsky_client.Client.my_stacks`.
+
+| Param | Required | Description |
+|-------|----------|-------------|
+| `object` | no | Exact `object_name` match. |
+
+**Response** — `200` JSON array, one object per stack, including `chunk_key` and `telescope_id`.
+Together those two fields are the identity CrowdSky dedups on, which is what makes them useful
+before an upload: the same `chunk_key` legitimately appears once per Seestar when several are
+imaging one target at the same time.
