@@ -26,3 +26,4 @@ Thumbs.db
 throw_away_api_key.txt
 *api_key*.txt
 .ipynb_checkpoints/
+.env
